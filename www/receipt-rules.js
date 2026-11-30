@@ -30,38 +30,128 @@
     return s.slice(a, b);
   }
 
-  // ---------------------------------------------------------------- dòng hàng (line_items.py)
+  // ---------------------------------------------------------------- dòng hàng (line_items.py, bản luật 4 – 23/11/2026)
+  const W = "[\\p{L}\\p{N}_]";                                                  // \w của Python (Unicode)
   const SEP = "\\s?[.,]\\s?";
-  const AMOUNT = new RegExp("(?<![\\d])(\\d{1,3}(?:" + SEP + "\\d{3})+|\\d{1,3}\\s\\d00(?!\\d))(?:" + SEP + "0{2}(?!\\d))?", "g");
+  const GROUP_SEP = "\\s?[.,](?:\\s?[.,])?\\s?";                                // OCR lặp dấu ngăn của hai khung chồng nhau: "210, ,000"
+  const AMOUNT = new RegExp("(?<![\\d])(\\d{1,3}(?:" + GROUP_SEP + "\\d{3})+|\\d{1,3}\\s\\d00(?!\\d))(?:" + SEP + "0{2}(?!\\d))?", "g");
   const DECIMAL_TAIL = new RegExp(SEP + "0{2}$");
   const BARCODE = /(?<![\p{L}\p{N}_])\d{6,14}(?![\p{L}\p{N}_])/gu;           // \b\d{6,14}\b của Python (ranh giới Unicode)
-  const SMALL_INT = /(?<![\d.,])(\d{1,3})(?![\d.,])/g;
+  // số lượng đứng riêng: số dính chữ là cỡ / mã trong tên ("80g", "10ml", "Reeval3M", "ga1")
+  const SMALL_INT = new RegExp("(?<![\\d.," + W.slice(1, -1) + "])(\\d{1,3})(?![\\d.," + W.slice(1, -1) + "])", "gu");
+  const NUMBER_TOKEN = /^[\d.,]+$/;
+  const LONG_CODE = /\d{8,}/;
+  const ITEM_MARKS = ["gia ban", "gia dang ky", "ten hang", "mat hang", "goi", "hop", "cha", "cai", "tui", "nt", "dvt"];
+  const VAT_TOKEN = /(?<![\p{L}\p{N}_])VAT\s?[0-9IOoSsl]{1,2}[%+XxZzKk72]?(?=\s|$)/gu;
+  const DECIMAL_QTY = /(?<![\d.,])(\d{1,2})\s?[.,]\s?(\d{1,3})(?!\d)/g;
+  const PER_KG = /\/\s*kg(?![\p{L}\p{N}_])/iu;
+  const WEIGHT = /(\d{1,3})\s?[.,](?:\s?[.,])?\s?(\d{1,3})\s*kg(?![\p{L}\p{N}_])/iu;
+  const WEIGHT_ONLY = /^(?:\s*[xX]?\s*\d{1,3}\s?[.,](?:\s?[.,])?\s?\d{1,3}\s*kg\s*)$/iu;
+  const MIN_SLOPE_WORDS = 10, SLOPE_STEP = 0.005, SLOPE_STEPS = 40, SLOPE_GAIN = 1.10;   // nghiêng thử: -0,2 .. 0,2
+
   const HEADER_WORDS = ["ten hang", "ten mon", "mat hang", "hang hoa", "sl", "so luong", "don gia", "thanh tien", "t tien", "dvt", "gia", "tt"];
-  const END_WORDS = ["tong", "cong", "thanh toan", "phai tra", "phai t toan"];
+  // "cộng" đứng riêng không phải chữ tổng ("Trứng gà công nghiệp" mất dấu thành "cong"); chỉ các cụm tổng, kể cả khi OCR
+  // mất chữ "T" ("ổng cộng"), và dòng bắt đầu bằng "Cộng" ("Cộng tiền hàng")
+  const END_WORDS = ["tong", "thanh toan", "phai tra", "phai t toan", "ong cong", "cong tien", "ong so"];
+  const END_START = ["cong "];
   const TOP_WORDS = ["hoa don", "ngay", "gio", "thu ngan", "quay", "so hd", "phieu", "nvbh", "ban hang"];
+  const NAME_STOP = TOP_WORDS.filter(w => w !== "gio");                          // "giò heo" mất dấu thành "gio"
+  const STRONG_HEADER = ["thanh tien", "don gia", "ten hang", "mat hang", "so luong"];
   const SKIP_START = ["gia dang ky", "gia niem yet", "gia goc"];
   const DISCOUNT_START = ["km", "khuyen mai", "giam", "chiet khau", "ck"];
   const NOT_A_NAME = ["ten mon", "ten hang", "mat hang", "thanh tien", "so luong", "don gia", "tong", "cong"];
   const MAX_UNCHECKED = 2000000;
   const UNITS = new Set(["goi", "hop", "lo", "ch", "nt", "kg", "chai", "cai", "thung", "lon", "tui", "kien", "cap", "bich", "g", "vnd", "d", "vat", "x"]);
+  // đơn vị chỉ là cả "tên" trên dòng số lượng ("1 bao 175.000 175.000" dưới "Gạo ST25 5kg")
+  const QTY_UNITS = new Set([...UNITS, "cha", "bao", "qua", "bo", "chiec", "cuon", "lit", "l", "ml", "vi", "hu", "doi", "cay", "trai", "mieng",
+    "bat", "dia", "ly", "coc", "phan", "suat"]);
 
-  /** Gom chữ thành dòng theo toạ độ dọc (tâm chữ lệch < ~0,6 chiều cao chữ so với trung bình của dòng). */
+  /** Phép // của Python với số thực (float_floor_div của CPython), để chia ô giống hệt bản Python. */
+  function pyFloorDiv(x, y) {
+    let mod = x % y, div = (x - mod) / y;
+    if (mod && (y < 0) !== (mod < 0)) div -= 1;
+    let fd = Math.floor(div);
+    if (div - fd > 0.5) fd += 1;
+    return fd;
+  }
+  /** round() của Python: làm tròn nửa về số chẵn. */
+  function pyRound(x) {
+    const f = Math.floor(x), d = x - f;
+    return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
+  }
+  const close = (a, b) => Math.abs(a - b) <= Math.max(2.0, 0.005 * b);     // q × đơn giá ≈ thành tiền (hàng cân)
+
+  function looksLikeItem(p) { return LONG_CODE.test(p) || has(p, ITEM_MARKS); }
+  /** Dòng "tổng": "Tổng tiền", "Thanh toán", "Phải trả", hoặc dòng bắt đầu bằng "Cộng"; dòng có mã vạch / chữ của món thì không. */
+  function isEnd(p) {
+    const total = has(p, END_WORDS) || END_START.some(s => p.startsWith(s)) || p === "cong";
+    return total && !looksLikeItem(p);
+  }
+
+  function profileScore(boxes, k, binH) {
+    const counts = new Map();
+    for (const b of boxes) {
+      const key = pyFloorDiv((b[1] + b[3]) / 2 - k * (b[0] + b[2]) / 2, binH);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    let s = 0;
+    for (const c of counts.values()) s += c * c;
+    return s;
+  }
+  function median(xs) {
+    const s = xs.slice().sort((a, b) => a - b), n = s.length, i = n >> 1;
+    return n % 2 ? s[i] : (s[i - 1] + s[i]) / 2;
+  }
+  /** Độ nghiêng dy/dx của dòng chữ (text_slope): độ nghiêng xếp chữ thành ít dòng, đầy nhất; 0 nếu không rõ hơn nằm ngang. */
+  function textSlope(boxes) {
+    if (boxes.length < MIN_SLOPE_WORDS) return 0.0;
+    const binH = Math.max(1.0, 0.5 * median(boxes.map(b => b[3] - b[1])));
+    const flat = profileScore(boxes, 0.0, binH);
+    let bestK = 0.0, best = flat;
+    for (let step = -SLOPE_STEPS; step <= SLOPE_STEPS; step++) {
+      const k = step * SLOPE_STEP, score = profileScore(boxes, k, binH);
+      if (score > best) { bestK = k; best = score; }
+    }
+    return best >= SLOPE_GAIN * flat ? bestK : 0.0;
+  }
+  const isNumber = t => NUMBER_TOKEN.test(t) && /\d/.test(t);
+  /** Ghép số OCR đọc thành hai khung chồng nhau lặp ký tự chung: "399" + "9,000" -> "399,000", "345," + ",000" -> "345,000". */
+  function mergeSplitNumbers(line) {
+    const out = [];
+    for (const [w, b] of line) {
+      if (out.length) {
+        const [pw, pb] = out[out.length - 1];
+        const shared = pw[pw.length - 1] === w[0] && (".,".includes(w[0]) || (w.length > 1 && ".,".includes(w[1])));
+        if (isNumber(pw) && isNumber(w) && b[0] < pb[2] && pb[2] <= b[2] && shared) {
+          out[out.length - 1] = [pw + w.slice(1), [pb[0], Math.min(pb[1], b[1]), b[2], Math.max(pb[3], b[3])]];
+          continue;
+        }
+      }
+      out.push([w, b]);
+    }
+    return out;
+  }
+
+  /** Gom chữ thành dòng theo toạ độ dọc đo dọc theo hướng chữ (tâm lệch < ~0,6 chiều cao chữ), ghép số bị tách. */
   function groupLines(words, boxes) {
-    const items = words.map((w, i) => [w, boxes[i]]).sort((a, b) => (a[1][1] + a[1][3]) / 2 - (b[1][1] + b[1][3]) / 2);
+    const k = textSlope(boxes);
+    const level = b => (b[1] + b[3]) / 2 - k * (b[0] + b[2]) / 2;
+    const items = words.map((w, i) => [w, boxes[i]]).sort((a, b) => level(a[1]) - level(b[1]));
     const lines = [];
     let cur = [];
     for (const [w, b] of items) {
-      const cy = (b[1] + b[3]) / 2;
+      const cy = level(b);
       if (cur.length) {
-        const meanY = cur.reduce((s, c) => s + (c[1][1] + c[1][3]) / 2, 0) / cur.length;
-        const meanH = cur.reduce((s, c) => s + (c[1][3] - c[1][1]), 0) / cur.length;
-        if (Math.abs(cy - meanY) < Math.max(8.0, 0.6 * meanH)) { cur.push([w, b]); continue; }
+        let sy = 0, sh = 0;
+        for (const c of cur) sy += level(c[1]);
+        for (const c of cur) sh += c[1][3] - c[1][1];
+        if (Math.abs(cy - sy / cur.length) < Math.max(8.0, 0.6 * (sh / cur.length))) { cur.push([w, b]); continue; }
         lines.push(cur);
       }
       cur = [[w, b]];
     }
     if (cur.length) lines.push(cur);
-    return lines.map(line => line.slice().sort((a, b) => a[1][0] - b[1][0]).map(x => x[0]).join(" "));
+    return lines.map(line => mergeSplitNumbers(line.slice().sort((a, b) => a[1][0] - b[1][0])).map(x => x[0]).join(" "));
   }
 
   /** Số tiền trong một dòng: [giá trị, vị trí đầu, vị trí cuối, là số âm]; "-3 .300" là giảm giá 3300. */
@@ -94,7 +184,23 @@
     while (toks.length && junk(toks[0])) toks.shift();
     while (toks.length && junk(toks[toks.length - 1])) toks.pop();
     const name = strip(toks.join(" "), " .,:;-");
+    if (toks.length && toks.every(t => QTY_UNITS.has(plain(t)) || /^[\d.,]+$/.test(t))) return "";   // chỉ "1 bao": tên ở dòng trên
     return alphaCount(name) >= 3 ? name : "";
+  }
+
+  /** Hàng cân không ghi "/KG": "0.39 Kg 25,000 9,750", "1.214 20,500 24,887"; chỉ nhận khi q × đơn giá ≈ thành tiền. */
+  function decimalQuantity(line, amounts) {
+    for (const m of line.matchAll(DECIMAL_QTY)) {
+      const q = parseFloat(m[1] + "." + m[2]);
+      if (!(q > 0 && q < 100) || q === Math.trunc(q)) continue;
+      const mEnd = m.index + m[0].length;
+      const rest = amounts.filter(a => a[2] <= m.index || a[1] >= mEnd), values = rest.map(a => a[0]);
+      if (values.length < 2) continue;
+      const total = values[values.length - 1];
+      for (const unit of values.slice(0, -1).reverse())
+        if (unit && close(q * unit, total)) return [{ quantity: q, unit_price: unit, amount: total, line_ok: true }, rest];
+    }
+    return null;
   }
 
   /** Số lượng, đơn giá, thành tiền của một dòng hàng, chọn sao cho số lượng × đơn giá = thành tiền. */
@@ -114,37 +220,102 @@
     return { quantity: smalls.length ? smalls[0] : 1, unit_price: values[values.length - 2], amount: total, line_ok: false };
   }
 
-  function headerIndex(lp) {
-    for (let i = 0; i < lp.length; i++) if (HEADER_WORDS.filter(w => (" " + lp[i] + " ").includes(" " + w + " ")).length >= 2) return i;
+  /** Phần chữ đứng trước "giá đăng ký / giá niêm yết / giá gốc" trong dòng, hoặc null nếu không có. */
+  function beforeSkipPhrase(line) {
+    const toks = pySplit(line);
+    for (let i = 1; i < toks.length; i++) if (SKIP_START.some(s => plain(toks.slice(i).join(" ")).startsWith(s))) return toks.slice(0, i).join(" ");
+    return null;
+  }
+  function weight(text) {
+    const m = text.match(WEIGHT);
+    return m ? parseFloat(m[1] + "." + m[2]) : null;
+  }
+  /** [tên, giá mỗi kg, khối lượng] của dòng hàng cân như "Bơ đặc biệt 52. 700/KG x 0,432 KG". */
+  function perKg(line) {
+    const m = line.match(PER_KG);
+    if (!m) return null;
+    const before = line.slice(0, m.index), amounts = parseAmounts(before);
+    return [nameOf(before, amounts), amounts.length ? amounts[amounts.length - 1][0] : null, weight(line.slice(m.index + m[0].length))];
+  }
+
+  /** Dòng tiêu đề cột đầu tiên: hai chữ tiêu đề, hoặc một cụm tiêu đề rõ trên dòng không có số tiền; dòng "tổng" thì không. */
+  function headerIndex(lines, lp) {
+    for (let i = 0; i < lp.length; i++) {
+      if (isEnd(lp[i])) continue;
+      if (HEADER_WORDS.filter(w => (" " + lp[i] + " ").includes(" " + w + " ")).length >= 2) return i;
+      if (has(lp[i], STRONG_HEADER) && !parseAmounts(lines[i]).length) return i;
+    }
     return null;
   }
   function endIndex(lp, start) {
-    for (let i = start; i < lp.length; i++) if (has(lp[i], END_WORDS)) return i;
+    for (let i = start; i < lp.length; i++) if (isEnd(lp[i])) return i;
     return null;
   }
 
   /** Các dòng hàng của hóa đơn: {items, summary_amounts, header_found, end_found} (extract_items). */
   function extractItems(words, boxes) {
     const lines = groupLines(words, boxes), lp = lines.map(plain);
-    const header = headerIndex(lp);
+    const header = headerIndex(lines, lp);
     let start = header !== null ? header + 1 : 0;
-    const end = endIndex(lp, start);
+    let end = endIndex(lp, start);
+    const first = [start, end];
+    const anyAmount = (a, b) => { for (let j = a; j < b; j++) if (parseAmounts(lines[j]).length) return true; return false; };
+    while (end !== null && !anyAmount(start, end)) {          // dòng "tổng" chưa có dòng số tiền nào phía trên: chưa phải cuối bảng
+      start = end + 1;
+      end = endIndex(lp, end + 1);
+    }
+    if (end === null) [start, end] = first;
     if (header === null && end !== null) {
-      const top = [];
-      for (let i = 0; i < end; i++) if (has(lp[i], TOP_WORDS)) top.push(i);
-      start = top.length ? Math.max(...top) + 1 : 0;
+      // khối đầu (ngày, "Quầy", "Số HĐ") kết thúc trước số tiền đầu tiên sau nó; chữ đầu khối sau số đó là tên món
+      let top = [];
+      for (let i = start; i < end; i++) if (has(lp[i], TOP_WORDS)) top.push(i);
+      if (top.length) {
+        let firstAmount = end;
+        for (let j = top[0] + 1; j < end; j++) if (parseAmounts(lines[j]).length) { firstAmount = j; break; }
+        top = top.filter(i => i < firstAmount);
+      }
+      start = top.length ? Math.max(...top) + 1 : start;
     }
     const stop = end !== null ? end : lines.length, items = [];
-    let pending = "";
+    let pending = "", pendingKg = null;
     for (let i = start; i < stop; i++) {
-      const line = lines[i], p = lp[i];
+      let line = lines[i], p = lp[i];
       if (SKIP_START.some(s => p.startsWith(s))) continue;
-      const amounts = parseAmounts(line);
-      if (!amounts.length) {
-        if (alphaCount(line) >= 3 && !has(p, TOP_WORDS)) pending = nameOf(line, []) || pending;
+      VAT_TOKEN.lastIndex = 0;
+      if (VAT_TOKEN.test(line)) {                             // Co.op: "VAT05% 58,500.00 40,599.00": mã thuế không phải tên hay số lượng
+        line = line.replace(VAT_TOKEN, " ");
+        p = plain(line);
+      }
+      if (pendingKg === null && items.length && !items[items.length - 1].discount && WEIGHT_ONLY.test(line)) {
+        const w = weight(line), last = items[items.length - 1];  // Co.op: khối lượng "0.694 KG" nằm sau dòng giá
+        if (w && last.unit_price && close(w * last.unit_price, last.amount)) Object.assign(last, { quantity: w, line_ok: true });
         continue;
       }
-      const parsed = quantity(amounts, smallInts(line, amounts));
+      const kg = perKg(line);
+      if (kg !== null) {                                      // "Rau muống 21 000/KG X 0, 464 KG": thành tiền ở dòng sau
+        pending = kg[0] || pending;
+        pendingKg = [kg[1], kg[2]];
+        continue;
+      }
+      if (pendingKg !== null && WEIGHT_ONLY.test(line)) {      // "0, 606 KG" nằm riêng một dòng
+        pendingKg = [pendingKg[0], weight(line)];
+        continue;
+      }
+      const head = beforeSkipPhrase(line);
+      if (head !== null) {                                    // "Sữa Mộc Châu 180ml Giá đăng ký: 7,000"
+        pending = nameOf(head, parseAmounts(head)) || pending;
+        continue;
+      }
+      let amounts = parseAmounts(line);
+      if (!amounts.length) {
+        // dòng đầu khối là "Quầy: 02", "Ngày: ..." (có dấu hai chấm); "Quay nau chin" không có thì là tên món
+        if (alphaCount(line) >= 3 && !(has(p, NAME_STOP) && line.includes(":"))) pending = nameOf(line, []) || pending;
+        continue;
+      }
+      let parsed;
+      const weighed = decimalQuantity(line, amounts);          // thử số lượng thập phân trước (hàng cân)
+      if (weighed !== null) [parsed, amounts] = weighed;
+      else parsed = quantity(amounts, smallInts(line, amounts));
       let name = nameOf(line, amounts);
       if (plain(name).startsWith("gia ban")) name = "";
       if (name && NOT_A_NAME.some(w => plain(name).startsWith(w))) continue;
@@ -155,15 +326,33 @@
         const a = parsed.amount;
         Object.assign(parsed, { amount: -a, quantity: 1, unit_price: -a, line_ok: true });
       } else if (!name) {
-        pending = "";
+        pending = ""; pendingKg = null;
         continue;
       }
+      if (pendingKg !== null && !discount) {
+        const [price, w] = pendingKg;
+        if (price && w && close(price * w, parsed.amount)) Object.assign(parsed, { quantity: w, unit_price: price, line_ok: true });
+      }
       items.push({ name, ...parsed, discount: !!discount });
-      pending = "";
+      pending = ""; pendingKg = null;
     }
     const summary = [];
-    if (end !== null) for (let j = end; j < Math.min(lines.length, end + 8); j++) if (has(lp[j], END_WORDS)) summary.push(...parseAmounts(lines[j]).map(a => a[0]));
+    if (end !== null) for (let j = end; j < Math.min(lines.length, end + 8); j++) if (isEnd(lp[j])) summary.push(...parseAmounts(lines[j]).map(a => a[0]));
+    repairByTotal(items, summary);
     return { items, summary_amounts: summary, header_found: header !== null, end_found: end !== null };
+  }
+
+  /** Sửa thành tiền của MỘT dòng sai số lượng × đơn giá, khi giá trị tính lại làm tổng các món bằng tổng in trên dòng "tổng"
+   *  ("45 ,000 5, 000": OCR mất chữ "4" của 45,000). */
+  function repairByTotal(items, summary) {
+    const wanted = new Set(summary.filter(t => t));
+    if (!items.length || !wanted.size) return;
+    const total = items.reduce((s, it) => s + it.amount, 0), gross = items.filter(it => !it.discount).reduce((s, it) => s + it.amount, 0);
+    if (wanted.has(total) || wanted.has(gross)) return;
+    const bad = items.filter(it => !it.line_ok && !it.discount);
+    if (bad.length !== 1) return;
+    const it = bad[0], fixed = pyRound(it.quantity * it.unit_price);
+    if (fixed > 0 && wanted.has(total - it.amount + fixed)) Object.assign(it, { amount: fixed, line_ok: true, repaired: true });
   }
 
   /** So tổng các dòng hàng với các số có thể là tổng tiền; "verified" khi bằng một trong số đó (check_items). */
@@ -173,6 +362,16 @@
     return { sum, sum_without_discounts: gross, totals: wanted,
       status: items.length && (wanted.includes(sum) || wanted.includes(gross)) ? "verified" : "unverified",
       lines_ok: items.filter(it => it.line_ok).length, n_items: items.length };
+  }
+
+  /** Tổng tiền dùng thay cho tổng đã đọc, hoặc null để giữ nguyên (total_check.choose_total): giữ tổng đã đọc khi nó in trên một
+   *  dòng "tổng" (kể cả tổng sau chiết khấu cả đơn: "Tổng 78 000 -> chiết khấu -> 70 200"), không thì lấy tổng các món đã khớp. */
+  function chooseTotal(predicted, check) {
+    if (check.status !== "verified") return null;
+    const printed = check.totals || [];
+    const itemSum = printed.includes(check.sum) ? check.sum : check.sum_without_discounts;
+    if (predicted != null && (printed.includes(predicted) || predicted === itemSum)) return null;
+    return itemSum;
   }
 
   // ---------------------------------------------------------------- ngày giờ (datetime_rules.py, field_eval.normalize_date)
@@ -385,7 +584,7 @@
   }
 
   const R = {
-    plain, fold, groupLines, parseAmounts, extractItems, checkItems, normalizeDate, extractTime, datetimeCandidates, readDatetime,
+    plain, fold, groupLines, textSlope, parseAmounts, extractItems, checkItems, chooseTotal, normalizeDate, extractTime, datetimeCandidates, readDatetime,
     normalizeAmount, mergeSplitAmount, parseAmountToken, amountCandidates, ruleTotal, dedupeTokens, stripTrailingJunk, cleanField, toWords,
   };
   if (typeof window !== "undefined") window.ReceiptRules = R;

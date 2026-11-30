@@ -5,6 +5,7 @@ const cases = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const run = {
   extract_items: c => R.extractItems(c.words, c.boxes),
   check_items: c => R.checkItems(c.items, c.totals),
+  choose_total: c => R.chooseTotal(c.predicted, c.check),
   parse_amounts: c => R.parseAmounts(c.line),
   group_lines: c => R.groupLines(c.words, c.boxes),
   normalize_date: c => R.normalizeDate(c.text),

@@ -87,8 +87,10 @@ flowchart LR
 * **Phân loại chi tiêu:** dùng chung bộ phân loại với Nói / gõ, dựa trên tên cửa hàng và nội dung hóa đơn.
 * **Các món trên hóa đơn và xác nhận tổng tiền** (luật chuyển từ đồ án [QuetHoaDon](https://github.com/CaoLePhucThinh2203/QuetHoaDon)
   của nhóm, `www/receipt-rules.js`): đọc từng dòng hàng (tên, số lượng, đơn giá, thành tiền, dòng giảm giá) sao cho
-  số lượng × đơn giá = thành tiền. Khi tổng các món **bằng một số in trên hóa đơn**, số đó được nhận là tổng tiền (theo đo
-  của QuetHoaDon, 42/44 lần "khớp tổng" là đúng) và app không hỏi lại. Danh sách món hiện ngay dưới kết quả quét.
+  số lượng × đơn giá = thành tiền, kể cả hàng cân ký (`21 000/KG X 0,464 KG`) và ảnh chụp nghiêng. Khi tổng các món
+  **bằng một số in trên dòng "tổng"**, tổng tiền được xác nhận (theo đo của QuetHoaDon, 42/44 lần "khớp tổng" là đúng) và
+  app không hỏi lại; nếu số app đọc được cũng in trên dòng "tổng" (tổng sau chiết khấu cả đơn) thì giữ số đó. Danh sách
+  món hiện ngay dưới kết quả quét. Kiểm tra: `node tools/receipt-rules/check_scan.js`.
 * **Ngày giờ, tổng tiền, tên cửa hàng** (cũng từ QuetHoaDon): ghép ngày bị OCR tách (`20/09` + `2019`), lấy giờ cạnh ngày,
   tìm tổng sau từ khoá "tổng cộng / thanh toán…" và ghép số bị tách (`107,0` + `,000`), bỏ số điện thoại / nhãn dính
   cuối tên cửa hàng.
