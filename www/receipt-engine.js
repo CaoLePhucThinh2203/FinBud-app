@@ -138,10 +138,15 @@
     }
     const rt = R.ruleTotal(words), rtv = rt ? R.normalizeAmount(rt) : null; // số lớn nhất sau "tổng cộng / thanh toán…"
     const it = R.extractItems(words, boxes);
-    const totals = [...it.summary_amounts, rtv, ...(o.candidates || []), o.total].filter(Boolean);
-    const chk = R.checkItems(it.items, totals);
+    // số in trên các dòng "tổng" (không gồm rtv: rule_total lấy số lớn nhất trong 6 chữ sau từ khoá, có khi là tiền khách đưa)
+    const printed = it.summary_amounts.filter(Boolean);
+    const totals = [...printed, rtv, ...(o.candidates || []), o.total].filter(Boolean);
+    const chkP = R.checkItems(it.items, printed);
+    const chk = chkP.status === "verified" ? chkP : R.checkItems(it.items, totals);
     if (chk.status === "verified") {                                        // tổng các món = một số in trên hóa đơn
-      const T = totals.find(t => t === chk.sum || t === chk.sum_without_discounts);
+      // khớp một dòng "tổng": giữ tổng đã đọc nếu nó cũng in trên dòng "tổng" (tổng sau chiết khấu cả đơn), không thì lấy tổng các món
+      const picked = chk === chkP ? R.chooseTotal(o.total, chkP) : null;
+      const T = chk !== chkP ? totals.find(t => t === chk.sum || t === chk.sum_without_discounts) : picked !== null ? picked : o.total;
       o.total = T;
       o.conf = Math.max(o.conf || 0, 0.95);
       o.candidates = [T, ...(o.candidates || []).filter(x => x !== T)].slice(0, 3);
