@@ -15,6 +15,47 @@ Sản phẩm được nghiên cứu và phát triển theo quy trình Design Thi
 
 ---
 
+## Tải và cài đặt app
+
+FinBud hiện chưa có trên Google Play. File cài đặt (APK) được GitHub tự build mỗi khi nhánh `main` thay đổi.
+
+**Yêu cầu:** điện thoại Android 7.0 trở lên, chip ARM (gần như mọi điện thoại thật), còn trống khoảng **300 MB**
+(APK ~143 MB vì đóng gói sẵn mô hình giọng nói và quét hóa đơn để dùng không cần mạng). Chưa có bản iPhone.
+
+### Bước 1 – Tải file APK
+1. Đăng nhập GitHub (bắt buộc để tải được file build).
+2. Mở trang [Build Android APK](https://github.com/CaoLePhucThinh2203/FinBud-app/actions/workflows/build-apk.yml).
+3. Bấm vào lần chạy **mới nhất có dấu ✔ xanh** trên nhánh `main`.
+4. Kéo xuống mục **Artifacts**, bấm **FinBud-APK** để tải file `FinBud-APK.zip`.
+5. Giải nén, lấy file **`app-debug.apk`**.
+
+> File build trên GitHub Actions chỉ được giữ **90 ngày**. Nếu không còn thấy mục Artifacts, vào trang trên bấm
+> **Run workflow** để build lại (cần quyền ghi vào repo), hoặc tự build theo [mục Build APK](#cài-đặt--đóng-gói-build-apk).
+
+### Bước 2 – Cài lên điện thoại
+1. Chép `app-debug.apk` sang điện thoại (cáp USB, Google Drive, Zalo…), hoặc tải thẳng bằng trình duyệt trên điện thoại.
+2. Mở file `app-debug.apk` bằng ứng dụng **Tệp / File Manager**.
+3. Nếu máy hỏi, cho phép **"Cài đặt ứng dụng không rõ nguồn gốc"** cho ứng dụng vừa dùng để mở file
+   (Cài đặt → Bảo mật / Ứng dụng → Cài đặt ứng dụng không rõ nguồn gốc).
+4. Nếu **Google Play Protect** cảnh báo ứng dụng chưa được xác minh, chọn **Chi tiết khác → Vẫn cài đặt**.
+   Cảnh báo này xuất hiện vì app chưa phát hành trên Google Play.
+5. Bấm **Cài đặt**, xong bấm **Mở**.
+
+### Bước 3 – Dùng lần đầu
+1. Nhập **tên**, **ngân sách tháng** và **chi phí cố định** (tiền trọ, điện nước…). App tính ngay hạn mức hôm nay.
+   Sang tháng mới app tự tính lại; muốn đổi ngân sách thì vào **Cài đặt**.
+2. Bấm **Nói** lần đầu → cho phép **micro**. Bấm **Quét hóa đơn** lần đầu → cho phép **camera**.
+3. Thêm widget: giữ lâu màn hình chính → **Tiện ích (Widgets)** → **FinBud – Hạn mức hôm nay**, kéo ra màn hình (cỡ 4×2).
+
+Sau khi cài, mọi tính năng (giọng nói, quét hóa đơn, phân loại, widget) đều chạy **không cần mạng**. Dữ liệu chỉ lưu trên điện thoại.
+
+### Cập nhật lên bản mới
+Mỗi lần GitHub build, APK được ký bằng một khóa debug khác nhau, nên cài đè bản mới thường báo
+**"Ứng dụng chưa được cài đặt"** / xung đột gói. Khi đó **gỡ bản cũ rồi cài bản mới**.
+Lưu ý: gỡ app sẽ **xóa toàn bộ dữ liệu** (giao dịch, ngân sách) vì dữ liệu chỉ lưu trên máy.
+
+---
+
 ## Tính năng hiện có
 
 ### 1. Daily Spending Widget & Thuật toán Rolling Budget
